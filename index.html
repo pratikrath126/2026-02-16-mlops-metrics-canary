@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MLOps Metrics Canary | Performance Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #0f172a; color: #f8fafc; }
+        .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.1); }
+        .chart-container { height: 400px; width: 100%; }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-8">
+    <div class="max-w-7xl mx-auto">
+        <!-- Header -->
+        <header class="flex justify-between items-center mb-8">
+            <div>
+                <h1 class="text-3xl font-bold bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">MLOps Metrics Canary</h1>
+                <p class="text-slate-400 text-sm mt-1">Deep Learning Performance Visualization & Analysis</p>
+            </div>
+            <div class="flex gap-3">
+                <button onclick="loadSampleData()" class="px-4 py-2 text-sm font-medium bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors border border-slate-700">
+                    Load Sample Data
+                </button>
+                <label class="px-4 py-2 text-sm font-medium bg-emerald-600 hover:bg-emerald-500 rounded-lg transition-colors cursor-pointer shadow-lg shadow-emerald-900/20">
+                    Upload CSV
+                    <input type="file" accept=".csv" class="hidden" onchange="handleFileUpload(event)">
+                </label>
+            </div>
+        </header>
+
+        <!-- Stats Grid -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+            <div class="glass p-6 rounded-2xl">
+                <div class="flex items-center gap-3 mb-2 text-slate-400">
+                    <i data-lucide="activity" class="w-4 h-4"></i>
+                    <span class="text-xs font-semibold uppercase">Max Accuracy</span>
+                </div>
+                <div class="text-2xl font-bold" id="max-acc">--</div>
+            </div>
+            <div class="glass p-6 rounded-2xl">
+                <div class="flex items-center gap-3 mb-2 text-slate-400">
+                    <i data-lucide="trending-down" class="w-4 h-4"></i>
+                    <span class="text-xs font-semibold uppercase">Min Loss</span>
+                </div>
+                <div class="text-2xl font-bold" id="min-loss">--</div>
+            </div>
+            <div class="glass p-6 rounded-2xl">
+                <div class="flex items-center gap-3 mb-2 text-slate-400">
+                    <i data-lucide="layers" class="w-4 h-4"></i>
+                    <span class="text-xs font-semibold uppercase">Total Epochs</span>
+                </div>
+                <div class="text-2xl font-bold" id="total-epochs">--</div>
+            </div>
+            <div class="glass p-6 rounded-2xl">
+                <div class="flex items-center gap-3 mb-2 text-slate-400">
+                    <i data-lucide="check-circle" class="w-4 h-4"></i>
+                    <span class="text-xs font-semibold uppercase">Best Epoch</span>
+                </div>
+                <div class="text-2xl font-bold" id="best-epoch">--</div>
+            </div>
+        </div>
+
+        <!-- Main Content -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
+            <div class="glass p-6 rounded-2xl">
+                <h2 class="text-lg font-semibold mb-6 flex items-center gap-2">
+                    <i data-lucide="bar-chart-2" class="w-5 h-5 text-emerald-400"></i>
+                    Accuracy Curves
+                </h2>
+                <div class="chart-container">
+                    <canvas id="accChart"></canvas>
+                </div>
+            </div>
+            <div class="glass p-6 rounded-2xl">
+                <h2 class="text-lg font-semibold mb-6 flex items-center gap-2">
+                    <i data-lucide="line-chart" class="w-5 h-5 text-cyan-400"></i>
+                    Loss Curves
+                </h2>
+                <div class="chart-container">
+                    <canvas id="lossChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <div class="glass p-6 rounded-2xl mb-8">
+            <h2 class="text-lg font-semibold mb-6 flex items-center gap-2">
+                <i data-lucide="table" class="w-5 h-5 text-purple-400"></i>
+                Detailed Metrics Table
+            </h2>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left">
+                    <thead>
+                        <tr class="text-xs font-bold text-slate-500 uppercase border-b border-slate-700">
+                            <th class="px-4 py-3">Epoch</th>
+                            <th class="px-4 py-3">Accuracy</th>
+                            <th class="px-4 py-3">Loss</th>
+                            <th class="px-4 py-3">Val Acc</th>
+                            <th class="px-4 py-3">Val Loss</th>
+                        </tr>
+                    </thead>
+                    <tbody id="metrics-body" class="text-sm">
+                        <tr>
+                            <td colspan="5" class="px-4 py-12 text-center text-slate-500">No data loaded yet.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let accChart, lossChart;
+
+        window.onload = () => {
+            lucide.createIcons();
+        }
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const text = e.target.result;
+                parseCSV(text);
+            };
+            reader.readAsText(file);
+        }
+
+        function parseCSV(text) {
+            const lines = text.trim().split('\n');
+            const headers = lines[0].toLowerCase().split(',').map(h => h.trim());
+            const data = lines.slice(1).map(line => {
+                const values = line.split(',').map(v => v.trim());
+                const entry = {};
+                headers.forEach((h, i) => entry[h] = parseFloat(values[i]));
+                return entry;
+            });
+
+            updateUI(data);
+        }
+
+        function updateUI(data) {
+            const epochs = data.map(d => d.epoch || data.indexOf(d) + 1);
+            const acc = data.map(d => d.accuracy || d.acc);
+            const loss = data.map(d => d.loss);
+            const valAcc = data.map(d => d.val_accuracy || d.val_acc);
+            const valLoss = data.map(d => d.val_loss);
+
+            // Stats
+            document.getElementById('max-acc').textContent = (Math.max(...acc) * 100).toFixed(2) + '%';
+            document.getElementById('min-loss').textContent = Math.min(...loss).toFixed(4);
+            document.getElementById('total-epochs').textContent = data.length;
+            document.getElementById('best-epoch').textContent = epochs[acc.indexOf(Math.max(...acc))];
+
+            // Table
+            const tbody = document.getElementById('metrics-body');
+            tbody.innerHTML = '';
+            data.slice(-10).forEach(d => {
+                const row = document.createElement('tr');
+                row.className = "border-b border-slate-800/50 hover:bg-white/5 transition-colors";
+                row.innerHTML = `
+                    <td class="px-4 py-3 font-mono">${d.epoch || '-'}</td>
+                    <td class="px-4 py-3">${(d.accuracy * 100).toFixed(2)}%</td>
+                    <td class="px-4 py-3">${d.loss.toFixed(4)}</td>
+                    <td class="px-4 py-3">${(d.val_accuracy * 100).toFixed(2)}%</td>
+                    <td class="px-4 py-3">${d.val_loss.toFixed(4)}</td>
+                `;
+                tbody.appendChild(row);
+            });
+
+            // Charts
+            renderCharts(epochs, acc, valAcc, loss, valLoss);
+        }
+
+        function renderCharts(epochs, acc, valAcc, loss, valLoss) {
+            if (accChart) accChart.destroy();
+            if (lossChart) lossChart.destroy();
+
+            const options = {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8' } } },
+                scales: {
+                    x: { grid: { color: '#1e293b' }, ticks: { color: '#64748b' } },
+                    y: { grid: { color: '#1e293b' }, ticks: { color: '#64748b' } }
+                }
+            };
+
+            accChart = new Chart(document.getElementById('accChart'), {
+                type: 'line',
+                data: {
+                    labels: epochs,
+                    datasets: [
+                        { label: 'Train Acc', data: acc, borderColor: '#10b981', tension: 0.3 },
+                        { label: 'Val Acc', data: valAcc, borderColor: '#3b82f6', tension: 0.3 }
+                    ]
+                },
+                options
+            });
+
+            lossChart = new Chart(document.getElementById('lossChart'), {
+                type: 'line',
+                data: {
+                    labels: epochs,
+                    datasets: [
+                        { label: 'Train Loss', data: loss, borderColor: '#ef4444', tension: 0.3 },
+                        { label: 'Val Loss', data: valLoss, borderColor: '#f59e0b', tension: 0.3 }
+                    ]
+                },
+                options
+            });
+        }
+
+        function loadSampleData() {
+            const sample = `epoch,accuracy,loss,val_accuracy,val_loss
+1,0.65,0.85,0.62,0.88
+2,0.72,0.65,0.68,0.72
+3,0.78,0.52,0.74,0.61
+4,0.82,0.41,0.79,0.52
+5,0.85,0.35,0.81,0.48
+6,0.88,0.29,0.83,0.44
+7,0.90,0.24,0.85,0.41
+8,0.92,0.21,0.86,0.39
+9,0.94,0.18,0.87,0.38
+10,0.95,0.15,0.88,0.37`;
+            parseCSV(sample);
+        }
+    </script>
+</body>
+</html>
